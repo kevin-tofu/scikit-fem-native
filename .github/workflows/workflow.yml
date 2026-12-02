@@ -20,7 +20,7 @@ jobs:
       - name: Check release version
         run: >-
           python tools/check_release_version.py
-          "${{ github.event.release.tag_name }}"
+          "${{ github.event.release.tag_name || github.ref_name }}"
       - name: Require a project license
         run: python -c "from pathlib import Path; assert Path('LICENSE').is_file(), 'Add LICENSE before publishing'"
       - name: Build source distribution
