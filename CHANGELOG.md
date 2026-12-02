@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.4.8 - 2026-12-02
+
+- Add reusable Allen--Cahn, Cahn--Hilliard, chemoelastic, and anisotropic
+  solidification element kernels and assemblers, including latent-heat coupling.
+- Add kktkit-free Cahn--Hilliard and solidification tutorials with a shared
+  SciPy Newton solver and animation helpers; publish the phase-field gallery
+  and MP4 examples in the documentation.
+
 ## 0.4.7 - 2026-11-28
 
 - Fix fatigue tutorial imports so its regression test also runs from isolated

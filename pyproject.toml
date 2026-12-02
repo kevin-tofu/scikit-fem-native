@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "scikit-fem-native"
-version = "0.4.7"
+version = "0.4.8"
 description = "Native finite-element assembly for scikit-fem-style Python workflows"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -65,6 +65,10 @@ sdist.include = [
   "cpp/src/**/*.cpp",
   "benchmarks/**/*.md",
   "benchmarks/**/*.py",
+  "docs/**/*.rst",
+  "docs/_static/images/*.png",
+  "docs/_static/images/*.jpg",
+  "docs/_static/videos/*.mp4",
   "papers/**/*.md",
   "papers/**/*.geo",
   "examples/**/*.py",

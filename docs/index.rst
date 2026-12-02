@@ -62,4 +62,5 @@ selecting it for an existing application.
    scikit-fem-compatibility
    scikit-fem-performance
    gallery
+   phase-field-gallery
    development

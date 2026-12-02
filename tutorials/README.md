@@ -13,3 +13,5 @@ more demanding physics:
    specified toughness.
 4. [Paris-law fatigue crack growth](fracture_mode_i/fatigue/README.md) adds a
    cycle counter to the same quasistatic XFEM solve.
+5. [Cahn--Hilliard and anisotropic solidification](phase-field/README.md) run
+   standalone transient phase-field examples without importing ``kktkit``.
