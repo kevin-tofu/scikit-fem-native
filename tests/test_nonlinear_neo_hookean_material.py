@@ -11,6 +11,12 @@ def make_basis(family="tet4"):
     elif family=="tet10":
         mesh=skfemntv.MeshTet2.from_mesh(skfemntv.MeshTet())
         element=skfemntv.ElementTetP2()
+    elif family=="hex8":
+        mesh=skfemntv.MeshHex()
+        element=skfemntv.ElementHex1()
+    elif family=="hex20":
+        mesh=skfemntv.MeshHex20.from_mesh(skfemntv.MeshHex())
+        element=skfemntv.ElementHex20()
     else:
         mesh=skfemntv.MeshHex2.from_mesh(skfemntv.MeshHex())
         element=skfemntv.ElementHex2()
@@ -76,7 +82,110 @@ def test_material_point_tangent_and_energy_match_finite_differences():
     np.testing.assert_allclose(energy_action,energy_fd,rtol=2e-7,atol=2e-9)
 
 
-@pytest.mark.parametrize("family",["tet4","tet10","hex27"])
+def test_thermoelastic_stvk_material_field_tangents_match_finite_differences():
+    material = skfemntv.ThermoelasticStVenantKirchhoffMaterial(
+        young_modulus=210.0e9,
+        poisson_ratio=0.29,
+        thermal_expansion_coefficient=1.2e-5,
+    )
+    random = np.random.default_rng(9102)
+    deformation = np.eye(3) + 0.035 * random.normal(size=(2, 3, 3))
+    temperature = np.asarray((14.0, 36.0))
+    direction_deformation = random.normal(size=deformation.shape)
+    direction_temperature = random.normal(size=temperature.shape)
+    response = material.evaluate(deformation, temperature)
+    tangent_action = (
+        np.einsum(
+            "...ijkl,...kl->...ij",
+            response.tangent_deformation_gradient,
+            direction_deformation,
+        )
+        + response.tangent_temperature_change
+        * direction_temperature[..., None, None]
+    )
+
+    step = 1.0e-6
+    plus = material.evaluate(
+        deformation + step * direction_deformation,
+        temperature + step * direction_temperature,
+    ).first_piola_kirchhoff_stress
+    minus = material.evaluate(
+        deformation - step * direction_deformation,
+        temperature - step * direction_temperature,
+    ).first_piola_kirchhoff_stress
+    finite_difference = (plus - minus) / (2.0 * step)
+    np.testing.assert_allclose(
+        tangent_action,
+        finite_difference,
+        rtol=2.0e-8,
+        atol=2.0e-3,
+    )
+
+    zero_deformation_response = material.evaluate(np.eye(3), 10.0)
+    expected_thermal_stress = -material.thermal_expansion_coefficient * 10.0 * (
+        3.0 * material.lame_lambda + 2.0 * material.lame_mu
+    ) * np.eye(3)
+    np.testing.assert_allclose(
+        zero_deformation_response.first_piola_kirchhoff_stress,
+        expected_thermal_stress,
+        rtol=2.0e-14,
+        atol=2.0e-10,
+    )
+
+
+@pytest.mark.parametrize("parameter", list(skfemntv.NeoHookeanParameter))
+def test_material_parameter_stress_derivative_matches_finite_difference(parameter):
+    mu=2.4
+    lambda_=3.1
+    material=skfemntv.NeoHookeanMaterial(mu=mu,lambda_=lambda_)
+    f=np.eye(3)+.08*np.random.default_rng(172).normal(size=(2,3,3))
+    step=1.0e-6
+    if parameter is skfemntv.NeoHookeanParameter.MU:
+        plus=skfemntv.NeoHookeanMaterial(mu=mu+step,lambda_=lambda_)
+        minus=skfemntv.NeoHookeanMaterial(mu=mu-step,lambda_=lambda_)
+    else:
+        plus=skfemntv.NeoHookeanMaterial(mu=mu,lambda_=lambda_+step)
+        minus=skfemntv.NeoHookeanMaterial(mu=mu,lambda_=lambda_-step)
+    finite_difference=(plus.evaluate(f).stress-minus.evaluate(f).stress)/(2.*step)
+
+    np.testing.assert_allclose(
+        material.stress_parameter_derivative(f,parameter),
+        finite_difference,
+        rtol=2.0e-9,
+        atol=2.0e-10,
+    )
+
+
+@pytest.mark.parametrize("family",["tet4","hex8"])
+@pytest.mark.parametrize("parameter", list(skfemntv.NeoHookeanParameter))
+def test_assembler_parameter_residual_derivative_matches_finite_difference(
+    family,parameter
+):
+    basis=make_basis(family)
+    mu=2.4
+    lambda_=3.1
+    displacement=.03*np.random.default_rng(271).normal(size=basis.N)
+    step=1.0e-6
+    assembler=skfemntv.NeoHookeanAssembler(basis,mu=mu,lambda_=lambda_)
+    if parameter is skfemntv.NeoHookeanParameter.MU:
+        plus=skfemntv.NeoHookeanAssembler(basis,mu=mu+step,lambda_=lambda_)
+        minus=skfemntv.NeoHookeanAssembler(basis,mu=mu-step,lambda_=lambda_)
+    else:
+        plus=skfemntv.NeoHookeanAssembler(basis,mu=mu,lambda_=lambda_+step)
+        minus=skfemntv.NeoHookeanAssembler(basis,mu=mu,lambda_=lambda_-step)
+    finite_difference=(
+        plus.evaluate(displacement).residual-minus.evaluate(displacement).residual
+    )/(2.*step)
+
+    np.testing.assert_allclose(
+        assembler.residual_parameter_derivative(displacement,parameter),
+        finite_difference,
+        rtol=3.0e-8,
+        atol=3.0e-9,
+    )
+
+
+@pytest.mark.parametrize("family",["tet4","tet10","hex8","hex20","hex27"])
 def test_material_point_response_integrates_to_assembler_residual_tangent_and_energy(family):
     basis=make_basis(family)
     material=skfemntv.NeoHookeanMaterial(mu=2.4,lambda_=3.1)

@@ -119,9 +119,12 @@ multiphysics coupling and KKT constraints remain application-level concerns.
 
 The [tutorial index](tutorials/README.md) includes a GridapTopOpt wheel
 level-set comparison, a Mode I XFEM crack benchmark, a load-controlled crack
-growth example, and a Paris-law fatigue demonstration. The fracture examples
-write per-step VTU fields and explicitly document the limits of their
-stress-fit stress-intensity estimate.
+growth example, a Paris-law fatigue demonstration, and standalone
+Cahn--Hilliard and anisotropic solidification examples. The phase-field drivers
+use only `skfemntv`, SciPy, and the small Newton loop in their shared tutorial
+folder; they do not import kktkit. The fracture examples write per-step VTU
+fields and explicitly document the limits of their stress-fit stress-intensity
+estimate.
 
 ## Experimental H(div): affine RT0 simplices
 
@@ -217,6 +220,8 @@ for these operations.
 - caller-supplied tensor coefficient assembly
 - threaded native kernels and sparse scatter
 - cut-cell and implicit-interface quadrature
+- interior-facet/DG forms and shifted-Heaviside XFEM enrichment
+- Maxwell weak forms and phase-field material/assembly kernels
 - interface supermeshes and contact-facet search
 
 Scalar anisotropic diffusion uses the same readable helper syntax as

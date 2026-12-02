@@ -2834,6 +2834,43 @@ def _simplex_quadrature(dimension,intorder):
     return np.asarray(transformed).T,np.asarray(transformed_weights)
 
 
+def _quadratic_tet_quadrature(intorder):
+    """Symmetric tetrahedron rules for quadratic H1 fields, degrees 2–4."""
+    if intorder <= 2:
+        a=0.1381966011250105;b=0.5854101966249685
+        points=np.array([
+            [b,a,a,a],
+            [a,a,a,b],
+            [a,a,b,a],
+        ])
+        weights=np.full(4,1./24.)
+    elif intorder == 3:
+        points=np.array([
+            [.25,.5,1./6.,1./6.,1./6.],
+            [.25,1./6.,1./6.,1./6.,.5],
+            [.25,1./6.,1./6.,.5,1./6.],
+        ])
+        weights=np.array([-.8,.45,.45,.45,.45])/6.
+    else:
+        points=np.array([
+            [.25,.7857142857142857,.0714285714285714,.0714285714285714,.0714285714285714,
+             .1005964238332008,.3994035761667992,.3994035761667992,.3994035761667992,
+             .1005964238332008,.1005964238332008],
+            [.25,.0714285714285714,.0714285714285714,.0714285714285714,.7857142857142857,
+             .3994035761667992,.1005964238332008,.3994035761667992,.1005964238332008,
+             .3994035761667992,.1005964238332008],
+            [.25,.0714285714285714,.0714285714285714,.7857142857142857,.0714285714285714,
+             .3994035761667992,.3994035761667992,.1005964238332008,.1005964238332008,
+             .1005964238332008,.3994035761667992],
+        ])
+        weights=np.array(
+            [-.0789333333333333]
+            +[.0457333333333333]*4
+            +[.1493333333333333]*6
+        )/6.
+    return points,weights
+
+
 def _wedge_quadrature(intorder):
     triangle,triangle_weights=_simplex_quadrature(2,intorder)
     line,line_weights=_tensor_quadrature(1,intorder)
@@ -3162,17 +3199,7 @@ class Basis:
             self.X=np.array([entry[:2] for entry in entries]).T
             self.W=np.array([entry[2] for entry in entries])
         elif self._quadratic_tet or (self._tet and intorder>=4):
-            self.X=np.array(
-                [[.25,.7857142857142857,.0714285714285714,.0714285714285714,.0714285714285714,
-                  .1005964238332008,.3994035761667992,.3994035761667992,.3994035761667992,
-                  .1005964238332008,.1005964238332008],
-                 [.25,.0714285714285714,.0714285714285714,.0714285714285714,.7857142857142857,
-                  .3994035761667992,.1005964238332008,.3994035761667992,.1005964238332008,
-                  .3994035761667992,.1005964238332008],
-                 [.25,.0714285714285714,.0714285714285714,.7857142857142857,.0714285714285714,
-                  .3994035761667992,.3994035761667992,.1005964238332008,.1005964238332008,
-                  .1005964238332008,.3994035761667992]])
-            self.W=np.array([-.01315555555555555]+[.00762222222222222]*4+[.02488888888888888]*6)
+            self.X,self.W=_quadratic_tet_quadrature(intorder)
         elif self._tet:
             self.X = np.array(
                 [[.5854101966249685,.1381966011250105,.1381966011250105,.1381966011250105],
@@ -4976,6 +5003,149 @@ class FacetBasis:
 
 class InteriorFacetBasis(FacetBasis):
     """Traces on one side of every selected interior facet."""
+
+    @classmethod
+    def tet_p1_pair(
+        cls,mesh,element,*,facets=None,intorder=2,volume_basis=None,
+    ):
+        """Build both TetP1 interior traces together using batched geometry.
+
+        This specialized path avoids constructing two full volume bases and
+        tabulates affine tetrahedral face geometry without a Python loop over
+        facets and quadrature points. The returned pair has the same side 0/1
+        conventions as two regular ``InteriorFacetBasis`` constructions.
+        """
+        if mesh.dim()!=3 or mesh.t.shape[0]!=4:
+            raise ValueError("tet_p1_pair requires an affine Tet4 mesh")
+        if not isinstance(element,ElementVector) or not isinstance(
+            element.elem,ElementTetP1
+        ):
+            raise ValueError("tet_p1_pair requires a vector-wrapped TetP1 element")
+        intorder=2 if intorder is None else int(intorder)
+        if intorder<1:
+            raise ValueError("facet quadrature order must be positive")
+        if volume_basis is None:
+            volume_basis=Basis(mesh,element,intorder=intorder)
+        elif volume_basis.mesh is not mesh or volume_basis.elem is not element:
+            raise ValueError("volume_basis must match mesh and element")
+
+        facet_ids=(
+            mesh.interior_facets()
+            if facets is None else np.asarray(facets,dtype=np.int64).reshape(-1)
+        )
+        if np.any(facet_ids<0) or np.any(facet_ids>=mesh.facets.shape[1]):
+            raise IndexError("interior facet index is out of range")
+        if len(np.unique(facet_ids))!=len(facet_ids):
+            raise ValueError("interior facet selection contains duplicates")
+        parents=mesh.f2t[:,facet_ids]
+        if np.any(parents[1]<0):
+            raise ValueError("selected facet is not an interior facet")
+        face_nodes=mesh._facet_connectivity(facet_ids,full=True)[:3].T
+        local_faces=((0,1,2),(0,1,3),(0,2,3),(1,2,3))
+        parent_nodes=mesh.t[:,parents].transpose(2,0,1)
+        sorted_face_nodes=np.sort(face_nodes,axis=1)
+        side_local_faces=[]
+        for side in (0,1):
+            local_face_ids=np.full(len(facet_ids),-1,dtype=np.int8)
+            for local_id,local_face in enumerate(local_faces):
+                candidate=np.sort(parent_nodes[:,local_face,side],axis=1)
+                match=np.all(candidate==sorted_face_nodes,axis=1)
+                local_face_ids[match]=local_id
+            if np.any(local_face_ids<0):
+                raise ValueError("facet connectivity is inconsistent with Tet4 cells")
+            side_local_faces.append(local_face_ids)
+
+        if intorder==4:
+            a=.445948490915965;b=.091576213509771
+            barycentric=np.array([
+                [a,a,1.-2.*a],[a,1.-2.*a,a],[1.-2.*a,a,a],
+                [b,b,1.-2.*b],[b,1.-2.*b,b],[1.-2.*b,b,b],
+            ])
+            face_weights=np.array(
+                [.1116907948390055]*3+[.054975871827661]*3
+            )
+        elif intorder>4:
+            face_points,face_weights=_simplex_quadrature(2,intorder)
+            barycentric=np.column_stack((
+                1.-face_points.sum(axis=0),face_points.T
+            ))
+        else:
+            barycentric=np.array([
+                [2./3.,1./6.,1./6.],
+                [1./6.,2./3.,1./6.],
+                [1./6.,1./6.,2./3.],
+            ])
+            face_weights=np.full(3,1./6.)
+
+        face_coordinates=mesh.p[:,face_nodes].transpose(1,2,0)
+        points=np.einsum("qn,fnd->fqd",barycentric,face_coordinates)
+        tangent_first=face_coordinates[:,1]-face_coordinates[:,0]
+        tangent_second=face_coordinates[:,2]-face_coordinates[:,0]
+        area_vectors=np.cross(tangent_first,tangent_second)
+        face_jacobians=np.linalg.norm(area_vectors,axis=1)
+        if np.any(face_jacobians<=0.):
+            raise ValueError("interior facet has zero area")
+        normals=area_vectors/face_jacobians[:,None]
+        first_cell_coordinates=mesh.p[:,mesh.t[:,parents[0]]].transpose(2,1,0)
+        face_centers=face_coordinates.mean(axis=1)
+        cell_centers=first_cell_coordinates.mean(axis=1)
+        flip=np.einsum("fd,fd->f",normals,face_centers-cell_centers)<0.
+        normals[flip]*=-1.
+
+        reference_gradients=np.vstack((-np.ones(3),np.eye(3)))
+        traces=[]
+        for side in (0,1):
+            trace=cls.__new__(cls)
+            parent_cells=parents[side]
+            cell_coordinates=mesh.p[:,mesh.t[:,parent_cells]].transpose(2,1,0)
+            jacobian=np.swapaxes(
+                cell_coordinates[:,1:]-cell_coordinates[:,:1],1,2
+            )
+            inverse_jacobian=np.linalg.inv(jacobian)
+            local_coordinates=np.einsum(
+                "fij,fqj->fqi",inverse_jacobian,
+                points-cell_coordinates[:,None,0,:],
+            )
+            trace.tabulated_shape=np.concatenate((
+                1.-local_coordinates.sum(axis=2,keepdims=True),
+                local_coordinates,
+            ),axis=2)
+            physical_gradients=np.einsum(
+                "nd,fdk->fnk",reference_gradients,inverse_jacobian
+            )
+            trace.tabulated_gradients=np.broadcast_to(
+                physical_gradients[:,None,:,:],
+                (len(facet_ids),len(face_weights),4,3),
+            ).copy()
+            trace.element_dofs=volume_basis.element_dofs[:,parent_cells].copy()
+            trace.dx=np.broadcast_to(
+                face_jacobians[:,None]*face_weights[None,:],
+                (len(facet_ids),len(face_weights)),
+            ).copy()
+            trace.global_coordinates=points.copy()
+            trace.normals=np.broadcast_to(
+                normals[:,None,:],
+                (len(facet_ids),len(face_weights),3),
+            ).copy()
+            trace.mesh=mesh
+            trace.elem=element
+            trace.N=volume_basis.N
+            trace.doflocs=volume_basis.doflocs
+            trace.X=(barycentric[:,1:]).T.copy()
+            trace.W=face_weights.copy()
+            trace.quadrature=(trace.X.copy(),trace.W.copy())
+            trace.parent_elements=parent_cells.copy()
+            trace.facet_ids=facet_ids.copy()
+            trace.facet_sides=np.full(len(facet_ids),side,dtype=np.int8)
+            trace.normal_signs=np.ones(len(facet_ids),dtype=np.int8)
+            trace.local_faces=[
+                local_faces[int(local_id)]
+                for local_id in side_local_faces[side]
+            ]
+            trace.basis=trace._vector_fields()
+            trace.volume_basis=volume_basis
+            traces.append(trace)
+        return traces[0],traces[1]
 
     def __init__(
         self,mesh,element,mapping=None,intorder=2,quadrature=None,

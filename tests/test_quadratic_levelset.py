@@ -135,7 +135,7 @@ def test_tet10_full_domain_subcells_partition_parent_volume():
     ).cut_quadrature(mesh,intorder=2)
 
     assert quadrature.diagnostics.total_measure==pytest.approx(1./6.)
-    assert len(quadrature.weights)==128
+    assert len(quadrature.weights)==8*4
     assert np.all(quadrature.reference_points>=0.)
     assert np.all(quadrature.reference_points.sum(axis=1)<=1.)
 

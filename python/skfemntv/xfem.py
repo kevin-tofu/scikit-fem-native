@@ -509,9 +509,10 @@ class ShiftedHeavisideTraceBasis(ImplicitFacetBasis):
             * shifted_factor[:, :, None]
             * active_enrichment[:, :, None],
         ), axis=1)
-        self.quadrature_dofs = np.concatenate((
+        self._quadrature_dofs = np.concatenate((
             self.quadrature_dofs, local_enriched_dofs,
         ), axis=1)
+        self._quadrature_dofs.flags.writeable = False
 
         active_cells = self.tind
         active_nodes = self.mesh.t[:, active_cells].T
@@ -527,12 +528,14 @@ class ShiftedHeavisideTraceBasis(ImplicitFacetBasis):
         self.active_cell_dofs = np.concatenate((
             self.active_cell_dofs[:, :, 0], active_enriched_dofs,
         ), axis=1)[:, :, None]
-        self.cell_dofs = np.concatenate((
+        self._cell_dofs = np.concatenate((
             self.cell_dofs, all_enriched_dofs[:, :, None],
         ), axis=1)
+        self._cell_dofs.flags.writeable = False
         self.N = enriched_basis.N
         self.elem = enriched_basis.elem
-        self.element_dofs = self.quadrature_dofs.T
+        self._element_dofs = self.quadrature_dofs.T
+        self._element_dofs.flags.writeable = False
         self.tabulated_shape = self.shape[:, None, :]
         self.tabulated_gradients = self.gradients[:, None, :, :]
         self.xfem_basis = enriched_basis

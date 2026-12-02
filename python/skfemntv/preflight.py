@@ -191,7 +191,12 @@ def _array_bytes(basis) -> int:
     seen: set[int] = set()
     total = 0
     for name in names:
-        value = getattr(basis, name, None)
+        # Avoid materializing CutCellBasis' intentionally lazy point-to-DOF
+        # map just to estimate memory before native assembly.
+        if name == "quadrature_dofs" and hasattr(basis,"_quadrature_dofs"):
+            value=basis._quadrature_dofs
+        else:
+            value=vars(basis).get(name)
         if isinstance(value, np.ndarray) and id(value) not in seen:
             seen.add(id(value))
             total += int(value.nbytes)
@@ -199,11 +204,15 @@ def _array_bytes(basis) -> int:
 
 
 def _validate_basis(basis, label: str) -> None:
-    required = ("N", "element_dofs", "tabulated_shape", "tabulated_gradients", "dx")
-    missing = [name for name in required if not hasattr(basis, name)]
+    fields=vars(basis)
+    required=("N","tabulated_shape","tabulated_gradients","dx")
+    missing=[name for name in required if name not in fields]
+    if "element_dofs" not in fields and "active_cell_dofs" not in fields:
+        missing.append("element_dofs or active_cell_dofs")
     if missing:
         raise TypeError(f"{label} is not an independent assembled basis; missing {missing}")
-    if basis.element_dofs.ndim != 2 or basis.dx.ndim != 2:
+    dof_map=fields.get("element_dofs",fields.get("active_cell_dofs"))
+    if dof_map.ndim not in (2,3) or basis.dx.ndim != 2:
         raise ValueError(f"{label} has invalid DOF or quadrature arrays")
 
 

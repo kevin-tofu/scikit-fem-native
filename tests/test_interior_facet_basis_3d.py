@@ -5,7 +5,8 @@ from skfem.helpers import dot as reference_dot
 from skfem.helpers import jump as reference_jump
 
 import skfemntv
-from skfemntv.helpers import dot,jump
+from skfemntv.helpers import dot,jump,normal_grad
+from skfemntv.preflight import AssemblyMemoryBudgetError
 
 
 def _meshes(kind,order):
@@ -122,6 +123,69 @@ def test_3d_interior_sides_share_points_normals_and_continuous_trace(kind):
     traces=[basis.interpolate(coefficients).value for basis in bases]
     np.testing.assert_allclose(
         traces[0],traces[1],rtol=3e-14,atol=3e-14
+    )
+
+
+@pytest.mark.parametrize("intorder",[2,4,5])
+def test_interior_normal_gradient_jump_streaming_matches_cached_assembly(intorder):
+    axis=np.linspace(0.,1.,3)
+    mesh=skfemntv.MeshTet.init_tensor(axis,axis,axis)
+    element=skfemntv.ElementVector(skfemntv.ElementTetP1(),dim=3)
+    facets=np.flatnonzero(mesh.f2t[1]>=0)
+    volume_basis=skfemntv.Basis(mesh,element,intorder=intorder)
+    reference_bases=tuple(
+        skfemntv.InteriorFacetBasis(
+            mesh,element,facets=facets,side=side,intorder=intorder
+        )
+        for side in (0,1)
+    )
+    bases=skfemntv.InteriorFacetBasis.tet_p1_pair(
+        mesh,element,facets=facets,intorder=intorder,volume_basis=volume_basis
+    )
+    for optimized,reference in zip(bases,reference_bases):
+        np.testing.assert_array_equal(
+            optimized.element_dofs,reference.element_dofs
+        )
+        for name in (
+            "tabulated_shape","tabulated_gradients","dx",
+            "global_coordinates","normals",
+        ):
+            np.testing.assert_allclose(
+                getattr(optimized,name),getattr(reference,name),
+                rtol=2.e-14,atol=2.e-14,
+                err_msg=name,
+            )
+
+    @skfemntv.BilinearForm
+    def ghost_penalty(trial,test,parameters):
+        trial_jump=jump(parameters,normal_grad(parameters,trial))
+        test_jump=jump(parameters,normal_grad(parameters,test))
+        return trial_jump*test_jump
+
+    with pytest.raises(AssemblyMemoryBudgetError):
+        skfemntv.asm(
+            ghost_penalty,bases,bases,memory_limit_bytes=1
+        )
+
+    cached=skfemntv.asm(ghost_penalty,bases,bases)
+    assert len(ghost_penalty._cross_cache)==2
+    streamed=skfemntv.asm(
+        ghost_penalty,bases,bases,cache_native_assemblers=False
+    )
+    assert len(ghost_penalty._cross_cache)==0
+    np.testing.assert_allclose(
+        streamed.toarray(),cached.toarray(),rtol=2.e-14,atol=2.e-14
+    )
+    np.testing.assert_allclose(
+        streamed.toarray(),streamed.T.toarray(),rtol=2.e-14,atol=2.e-14
+    )
+    reference_matrix=skfemntv.asm(
+        ghost_penalty,reference_bases,reference_bases,
+        cache_native_assemblers=False,
+    )
+    np.testing.assert_allclose(
+        streamed.toarray(),reference_matrix.toarray(),
+        rtol=3.e-14,atol=3.e-14,
     )
 
 

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy.sparse import csr_matrix
+from scipy.sparse import coo_matrix,csr_matrix
 
 from ._skfn import build_edge_csr_pattern,integrate_tet_n1
 from .hcurl_basis import (
     AffineTetN1Basis,AffineTetN2Basis,AffineTetN3Basis,
     AffineTriN1Basis,AffineTriN2Basis,AffineTriN3Basis,
+    _triangle_quadrature,
 )
+from ._hcurl_mapping import covariant_piola
+from ._nedelec_reference import tet_n1_basis
 from .preflight import AssemblyMemoryEstimate,enforce_memory_budget
 
 
@@ -278,6 +281,128 @@ class TetN1Assembler(_EdgeN1Assembler):
 
     def _curl_elements(self,weighted_coefficient):
         return self._vector_curl_elements(weighted_coefficient)
+
+
+class TetN1FacetAssembler:
+    """Assemble tangential trace forms on selected affine tetrahedron facets.
+
+    This explicit facet assembler complements :class:`TetN1Assembler`:
+    native ``FacetBasis`` currently covers nodal and RT0 elements, while
+    lowest-order Nedelec forms need covariant-Piola traces and edge-oriented
+    scatter maps.
+    """
+
+    def __init__(self,basis,*,intorder=4):
+        if not isinstance(basis,AffineTetN1Basis):
+            raise TypeError("basis must be AffineTetN1Basis")
+        if isinstance(intorder,bool) or not isinstance(intorder,int) or intorder<1:
+            raise ValueError("intorder must be a positive integer")
+        self.basis=basis
+        self.intorder=intorder
+
+    def _selected_facets(self,facets):
+        mesh=self.basis.mesh
+        selected=np.asarray(facets,dtype=np.int64).reshape(-1)
+        if np.any(selected<0) or np.any(selected>=mesh.facets.shape[1]):
+            raise ValueError("facets contain an out-of-range facet index")
+        if np.any(mesh.f2t[1,selected]>=0):
+            raise ValueError("TetN1FacetAssembler accepts boundary facets only")
+        if len(np.unique(selected))!=len(selected):
+            raise ValueError("facets must be unique")
+        return selected
+
+    def _facet_trace_values(self,facet,cell,points):
+        mesh=self.basis.mesh
+        reference_vertices=np.array(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.)))
+        barycentric=np.vstack((1.-points.sum(axis=0),points))
+        face=mesh.facets[:,facet]
+        nodes=mesh.t[:4,cell]
+        local_face=np.array([int(np.flatnonzero(nodes==node)[0]) for node in face])
+        reference_points=reference_vertices[local_face].T@barycentric
+        jacobian=self.basis.jacobians[:,:,cell]
+        physical_values=covariant_piola(tet_n1_basis(reference_points),jacobian)
+        physical_face=mesh.p[:,face]
+        normal=np.cross(
+            physical_face[:,1]-physical_face[:,0],
+            physical_face[:,2]-physical_face[:,0],
+        )
+        area_scale=float(np.linalg.norm(normal))
+        if area_scale<=0.:
+            raise ValueError("boundary facet has zero area")
+        normal/=area_scale
+        tangential=physical_values-np.einsum(
+            "i,biq->bq",normal,physical_values
+        )[:,None,:]*normal[None,:,None]
+        tangential*=self.basis.basis_signs[:,cell,None,None]
+        physical_points=mesh.p[:,nodes[0],None]+jacobian@reference_points
+        return tangential,normal,area_scale,physical_points
+
+    def assemble_tangential_mass(self,facets,coefficient=1.):
+        """Assemble ``integral coefficient * u_t dot v_t`` on boundary facets."""
+        mesh=self.basis.mesh
+        selected=self._selected_facets(facets)
+        points,weights=_triangle_quadrature(self.intorder)
+        coefficient_values=np.asarray(coefficient,dtype=np.float64)
+        try:
+            coefficient_values=np.broadcast_to(
+                coefficient_values,(selected.size,weights.size)
+            )
+        except ValueError as error:
+            raise ValueError(
+                "coefficient must broadcast to (facet_count, quadrature_count)"
+            ) from error
+        if selected.size == 0:
+            return csr_matrix((self.basis.N, self.basis.N))
+        cell_ids=mesh.f2t[0,selected]
+        local_dofs=self.basis.element_dofs[:,cell_ids].T
+        row_parts=[]
+        column_parts=[]
+        value_parts=[]
+        for row,(facet,cell) in enumerate(zip(selected,cell_ids)):
+            tangential,_,area_scale,_=self._facet_trace_values(facet,cell,points)
+            local=np.einsum(
+                "biq,ciq,q->bc",tangential,tangential,
+                area_scale*weights*coefficient_values[row],
+            )
+            row_parts.append(np.repeat(local_dofs[row],6))
+            column_parts.append(np.tile(local_dofs[row],6))
+            value_parts.append(local.reshape(-1))
+        return coo_matrix(
+            (np.concatenate(value_parts),(
+                np.concatenate(row_parts),np.concatenate(column_parts),
+            )),shape=(self.basis.N,self.basis.N),
+        ).tocsr()
+
+    def assemble_tangential_load(self,facets,field):
+        """Assemble ``integral field_t dot v_t`` for a vector-valued field."""
+        if not callable(field):
+            raise TypeError("field must be callable")
+        mesh=self.basis.mesh
+        selected=self._selected_facets(facets)
+        points,weights=_triangle_quadrature(self.intorder)
+        if selected.size == 0:
+            return np.zeros(self.basis.N,dtype=np.float64)
+        cell_ids=mesh.f2t[0,selected]
+        local_dofs=self.basis.element_dofs[:,cell_ids].T
+        contributions=[]
+        for facet,cell in zip(selected,cell_ids):
+            tangential_values,normal,area_scale,physical_points=self._facet_trace_values(
+                facet,cell,points
+            )
+            applied=np.asarray(field(physical_points),dtype=np.float64)
+            try:
+                applied=np.broadcast_to(applied,physical_points.shape)
+            except ValueError as error:
+                raise ValueError("field must return vectors shaped (3, quadrature_count)") from error
+            tangential_field=applied-np.einsum("i,iq->q",normal,applied)[None,:]*normal[:,None]
+            contributions.append(np.einsum(
+                "biq,iq,q->b",tangential_values,tangential_field,
+                area_scale*weights,
+            ))
+        result=np.zeros(self.basis.N,dtype=np.float64)
+        for dofs,local in zip(local_dofs,contributions):
+            np.add.at(result,dofs,local)
+        return result
 
 
 class TetN2Assembler(_EdgeN1Assembler):

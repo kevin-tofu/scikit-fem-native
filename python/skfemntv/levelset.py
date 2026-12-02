@@ -6,6 +6,11 @@ from enum import IntEnum
 import numpy as np
 from scipy.spatial import ConvexHull
 
+try:
+    from ._skfn import cut_tetrahedron_quadrature as _native_tet_cut_quadrature
+except ImportError:
+    _native_tet_cut_quadrature=None
+
 from .regions import CellRegion,FacetRegion
 
 
@@ -317,53 +322,108 @@ class LevelSet:
                 "classification and mesh have different cell counts"
             )
         tolerance=float(classification.diagnostics.tolerance)
-        point_blocks=[];reference_blocks=[];weight_blocks=[]
-        cell_blocks=[];normal_blocks=[]
-        offsets=[0]
-        sign=1. if side=="inside" else -1.
-        for cell,nodes in enumerate(mesh.t.T):
-            added=0
-            for local_ids,parent_vertices in subcells:
-                subnodes=nodes[local_ids]
-                node_values=sign*values[subnodes]
-                canonical=np.vstack((
-                    np.zeros((1,dimension)),np.eye(dimension)
-                ))
-                vertices=_clip_simplex(canonical,node_values,tolerance)
-                physical_nodes=mesh.p[:,subnodes]
-                gradient=_linear_simplex_gradient(
-                    physical_nodes,values[subnodes]
-                )
-                normal=sign*gradient
-                length=float(np.linalg.norm(normal))
-                if length>0.: normal=normal/length
-                else: normal=np.zeros(dimension,dtype=np.float64)
-                local_reference,local_weights=_polytope_quadrature(
-                    vertices,physical_nodes,intorder
-                )
-                if len(local_weights):
-                    parent_reference=_map_reference(
-                        parent_vertices.T,local_reference
+        native_result=None
+        if dimension==3 and node_count==4 and _native_tet_cut_quadrature is not None:
+            native_result=_native_tet_cut_quadrature(
+                mesh.p,mesh.t,values,classification.labels,
+                tolerance,intorder,side=="inside",
+            )
+        if native_result is not None:
+            (
+                cell_offsets,points,reference_points,weights,cells,normals
+            )=native_result
+        else:
+            point_blocks=[];reference_blocks=[];weight_blocks=[]
+            cell_blocks=[];normal_blocks=[]
+            offsets=[0]
+            sign=1. if side=="inside" else -1.
+            full_classification=(
+                CellClassification.INSIDE
+                if side=="inside" else CellClassification.OUTSIDE
+            )
+            empty_classification=(
+                CellClassification.OUTSIDE
+                if side=="inside" else CellClassification.INSIDE
+            )
+            canonical=np.vstack((np.zeros((1,dimension)),np.eye(dimension)))
+            for cell,nodes in enumerate(mesh.t.T):
+                added=0
+                cell_class=CellClassification(int(classification.labels[cell]))
+                if cell_class==empty_classification:
+                    offsets.append(offsets[-1])
+                    continue
+                if cell_class==full_classification:
+                    for local_ids,parent_vertices in subcells:
+                        subnodes=nodes[local_ids]
+                        physical_nodes=mesh.p[:,subnodes]
+                        local_reference,local_weights=_simplex_quadrature_rule(
+                            canonical,physical_nodes.T,intorder
+                        )
+                        if len(local_weights):
+                            point_count=len(local_weights)
+                            point_blocks.append(_map_reference(
+                                physical_nodes,local_reference
+                            ))
+                            reference_blocks.append(_map_reference(
+                                parent_vertices.T,local_reference
+                            ))
+                            weight_blocks.append(local_weights)
+                            cell_blocks.append(np.full(
+                                point_count,cell,dtype=np.int64
+                            ))
+                            gradient=_linear_simplex_gradient(
+                                physical_nodes,values[subnodes]
+                            )
+                            normal=sign*gradient
+                            length=float(np.linalg.norm(normal))
+                            if length>0.:
+                                normal=normal/length
+                            else:
+                                normal=np.zeros(dimension,dtype=np.float64)
+                            normal_blocks.append(np.broadcast_to(
+                                normal,(point_count,dimension)
+                            ).copy())
+                            added+=point_count
+                    offsets.append(offsets[-1]+added)
+                    continue
+                for local_ids,parent_vertices in subcells:
+                    subnodes=nodes[local_ids]
+                    node_values=sign*values[subnodes]
+                    vertices=_clip_simplex(canonical,node_values,tolerance)
+                    physical_nodes=mesh.p[:,subnodes]
+                    gradient=_linear_simplex_gradient(
+                        physical_nodes,values[subnodes]
                     )
-                    point_blocks.append(_map_reference(
-                        physical_nodes,local_reference
-                    ))
-                    reference_blocks.append(parent_reference)
-                    weight_blocks.append(local_weights)
-                    cell_blocks.append(np.full(
-                        len(local_weights),cell,dtype=np.int64
-                    ))
-                    normal_blocks.append(np.broadcast_to(
-                        normal,(len(local_weights),dimension)
-                    ).copy())
-                    added+=len(local_weights)
-            offsets.append(offsets[-1]+added)
-        points=_stack(point_blocks,(0,dimension),np.float64)
-        reference_points=_stack(reference_blocks,(0,dimension),np.float64)
-        weights=_stack(weight_blocks,(0,),np.float64)
-        cells=_stack(cell_blocks,(0,),np.int64)
-        normals=_stack(normal_blocks,(0,dimension),np.float64)
-        cell_offsets=np.asarray(offsets,dtype=np.int64)
+                    normal=sign*gradient
+                    length=float(np.linalg.norm(normal))
+                    if length>0.: normal=normal/length
+                    else: normal=np.zeros(dimension,dtype=np.float64)
+                    local_reference,local_weights=_polytope_quadrature(
+                        vertices,physical_nodes,intorder
+                    )
+                    if len(local_weights):
+                        parent_reference=_map_reference(
+                            parent_vertices.T,local_reference
+                        )
+                        point_blocks.append(_map_reference(
+                            physical_nodes,local_reference
+                        ))
+                        reference_blocks.append(parent_reference)
+                        weight_blocks.append(local_weights)
+                        cell_blocks.append(np.full(
+                            len(local_weights),cell,dtype=np.int64
+                        ))
+                        normal_blocks.append(np.broadcast_to(
+                            normal,(len(local_weights),dimension)
+                        ).copy())
+                        added+=len(local_weights)
+                offsets.append(offsets[-1]+added)
+            points=_stack(point_blocks,(0,dimension),np.float64)
+            reference_points=_stack(reference_blocks,(0,dimension),np.float64)
+            weights=_stack(weight_blocks,(0,),np.float64)
+            cells=_stack(cell_blocks,(0,),np.int64)
+            normals=_stack(normal_blocks,(0,dimension),np.float64)
+            cell_offsets=np.asarray(offsets,dtype=np.int64)
         for array in (
             cell_offsets,points,reference_points,weights,cells,normals
         ):

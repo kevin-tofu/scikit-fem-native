@@ -3,19 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 
 import numpy as np
 from scipy.sparse import csr_matrix
 
 from ._skfn import (
-    assemble_nonlinear_global,evaluate_j2_material,evaluate_j2_plasticity,
-    evaluate_j2_plane_strain,evaluate_neo_hookean,
+    assemble_nonlinear_global,evaluate_j2_material,evaluate_j2_plane_strain,evaluate_j2_plasticity,evaluate_neo_hookean,
     evaluate_neo_hookean_material,
 )
 from .basis import (
-    Basis,ElementHex1,ElementHex2,ElementHex20,ElementQuad1,ElementQuad2,
-    ElementQuad8,ElementTetP1,ElementTetP2,ElementTriP1,ElementTriP2,
-    ElementVector,
+    Basis,ElementHex1,ElementHex2,ElementHex20,ElementQuad1,ElementQuad2,ElementQuad8,
+    ElementTetP1,ElementTetP2,ElementTriP1,ElementTriP2,ElementVector,
 )
 
 
@@ -93,75 +92,6 @@ class J2MaterialEvaluation:
     plastic_points: np.ndarray
     equivalent_stress: np.ndarray
     energy: np.ndarray
-
-
-class J2PlasticityMaterial:
-    """3D small-strain J2 material point with isotropic linear hardening.
-
-    Strain and stress use symmetric tensor components; plastic history stores
-    ``(11, 22, 33, 12, 23, 13, equivalent_plastic_strain)``. Every evaluation
-    is a trial update and leaves the supplied committed state unchanged.
-    """
-
-    def __init__(self,young_modulus: float,poisson_ratio: float,
-                 yield_stress: float,hardening_modulus: float=0.):
-        vals=np.asarray([young_modulus,poisson_ratio,yield_stress,hardening_modulus],dtype=float)
-        if not np.all(np.isfinite(vals)):
-            raise ValueError("material parameters must be finite")
-        self.young_modulus=float(young_modulus)
-        self.poisson_ratio=float(poisson_ratio)
-        self.yield_stress=float(yield_stress)
-        self.hardening_modulus=float(hardening_modulus)
-        if self.young_modulus<=0. or not -1.<self.poisson_ratio<.5:
-            raise ValueError("require young_modulus > 0 and -1 < poisson_ratio < 0.5")
-        if self.yield_stress<=0. or self.hardening_modulus<0.:
-            raise ValueError("yield_stress must be positive and hardening_modulus nonnegative")
-        self.mu=self.young_modulus/(2.*(1.+self.poisson_ratio))
-        self.lambda_=self.young_modulus*self.poisson_ratio/(
-            (1.+self.poisson_ratio)*(1.-2.*self.poisson_ratio))
-
-    def initial_state(self,point_shape=()) -> np.ndarray:
-        """Create zero history for one material point or a batch of points."""
-        if isinstance(point_shape,(int,np.integer)):
-            point_shape=(int(point_shape),)
-        shape=tuple(point_shape)
-        if any(not isinstance(size,(int,np.integer)) or size<0 for size in shape):
-            raise ValueError("point_shape must contain nonnegative integers")
-        return np.zeros(tuple(int(size) for size in shape)+(7,),dtype=np.float64)
-
-    def evaluate(self,strain,committed_state) -> J2MaterialEvaluation:
-        """Return stress, algorithmic tangent, and a fresh trial history."""
-        eps=np.asarray(strain,dtype=np.float64)
-        if eps.ndim<2 or eps.shape[-2:]!=(3,3) or not np.all(np.isfinite(eps)):
-            raise ValueError("strain must be finite with trailing shape (3, 3)")
-        if not np.allclose(eps,eps.swapaxes(-1,-2),rtol=1e-12,atol=1e-14):
-            raise ValueError("strain tensors must be symmetric")
-        batch=eps.shape[:-2]
-        state=np.asarray(committed_state,dtype=np.float64)
-        if state.shape!=batch+(7,) or not np.all(np.isfinite(state)):
-            raise ValueError(f"committed_state must be finite with shape {batch+(7,)}")
-        if np.any(state[...,6]<0.):
-            raise ValueError("committed equivalent plastic strain must be nonnegative")
-        flat_strain=np.ascontiguousarray(eps.reshape(-1,3,3))
-        flat_state=np.ascontiguousarray(state.reshape(-1,7))
-        stress,tangent,trial,plastic,equivalent,energy=evaluate_j2_material(
-            flat_strain,flat_state,self.lambda_,self.mu,
-            self.yield_stress,self.hardening_modulus)
-        return J2MaterialEvaluation(
-            stress.reshape(batch+(3,3)),
-            tangent.reshape(batch+(3,3,3,3)),
-            trial.reshape(batch+(7,)),plastic.astype(bool).reshape(batch),
-            equivalent.reshape(batch),energy.reshape(batch))
-
-    def commit(self,evaluation: J2MaterialEvaluation) -> np.ndarray:
-        """Adopt trial material history by making an independent copy."""
-        if not isinstance(evaluation,J2MaterialEvaluation):
-            raise TypeError("evaluation must be a J2MaterialEvaluation")
-        if evaluation.trial_state.ndim<1 or evaluation.trial_state.shape[-1]!=7:
-            raise ValueError("evaluation has an invalid trial_state shape")
-        if not np.all(np.isfinite(evaluation.trial_state)) or np.any(evaluation.trial_state[...,6]<0.):
-            raise ValueError("evaluation has an invalid trial_state")
-        return np.array(evaluation.trial_state,dtype=np.float64,copy=True)
 
 
 @dataclass(frozen=True)
@@ -294,6 +224,75 @@ class J2ElementKernel:
             equivalent_stress=material.equivalent_stress,
             energy=float(np.sum(material.energy * weights)),
         )
+
+
+class J2PlasticityMaterial:
+    """3D small-strain J2 material point with isotropic linear hardening.
+
+    Strain and stress use symmetric tensor components; plastic history stores
+    ``(11, 22, 33, 12, 23, 13, equivalent_plastic_strain)``. Every evaluation
+    is a trial update and leaves the supplied committed state unchanged.
+    """
+
+    def __init__(self,young_modulus: float,poisson_ratio: float,
+                 yield_stress: float,hardening_modulus: float=0.):
+        vals=np.asarray([young_modulus,poisson_ratio,yield_stress,hardening_modulus],dtype=float)
+        if not np.all(np.isfinite(vals)):
+            raise ValueError("material parameters must be finite")
+        self.young_modulus=float(young_modulus)
+        self.poisson_ratio=float(poisson_ratio)
+        self.yield_stress=float(yield_stress)
+        self.hardening_modulus=float(hardening_modulus)
+        if self.young_modulus<=0. or not -1.<self.poisson_ratio<.5:
+            raise ValueError("require young_modulus > 0 and -1 < poisson_ratio < 0.5")
+        if self.yield_stress<=0. or self.hardening_modulus<0.:
+            raise ValueError("yield_stress must be positive and hardening_modulus nonnegative")
+        self.mu=self.young_modulus/(2.*(1.+self.poisson_ratio))
+        self.lambda_=self.young_modulus*self.poisson_ratio/(
+            (1.+self.poisson_ratio)*(1.-2.*self.poisson_ratio))
+
+    def initial_state(self,point_shape=()) -> np.ndarray:
+        """Create zero history for one material point or a batch of points."""
+        if isinstance(point_shape,(int,np.integer)):
+            point_shape=(int(point_shape),)
+        shape=tuple(point_shape)
+        if any(not isinstance(size,(int,np.integer)) or size<0 for size in shape):
+            raise ValueError("point_shape must contain nonnegative integers")
+        return np.zeros(tuple(int(size) for size in shape)+(7,),dtype=np.float64)
+
+    def evaluate(self,strain,committed_state) -> J2MaterialEvaluation:
+        """Return stress, algorithmic tangent, and a fresh trial history."""
+        eps=np.asarray(strain,dtype=np.float64)
+        if eps.ndim<2 or eps.shape[-2:]!=(3,3) or not np.all(np.isfinite(eps)):
+            raise ValueError("strain must be finite with trailing shape (3, 3)")
+        if not np.allclose(eps,eps.swapaxes(-1,-2),rtol=1e-12,atol=1e-14):
+            raise ValueError("strain tensors must be symmetric")
+        batch=eps.shape[:-2]
+        state=np.asarray(committed_state,dtype=np.float64)
+        if state.shape!=batch+(7,) or not np.all(np.isfinite(state)):
+            raise ValueError(f"committed_state must be finite with shape {batch+(7,)}")
+        if np.any(state[...,6]<0.):
+            raise ValueError("committed equivalent plastic strain must be nonnegative")
+        flat_strain=np.ascontiguousarray(eps.reshape(-1,3,3))
+        flat_state=np.ascontiguousarray(state.reshape(-1,7))
+        stress,tangent,trial,plastic,equivalent,energy=evaluate_j2_material(
+            flat_strain,flat_state,self.lambda_,self.mu,
+            self.yield_stress,self.hardening_modulus)
+        return J2MaterialEvaluation(
+            stress.reshape(batch+(3,3)),
+            tangent.reshape(batch+(3,3,3,3)),
+            trial.reshape(batch+(7,)),plastic.astype(bool).reshape(batch),
+            equivalent.reshape(batch),energy.reshape(batch))
+
+    def commit(self,evaluation: J2MaterialEvaluation) -> np.ndarray:
+        """Adopt trial material history by making an independent copy."""
+        if not isinstance(evaluation,J2MaterialEvaluation):
+            raise TypeError("evaluation must be a J2MaterialEvaluation")
+        if evaluation.trial_state.ndim<1 or evaluation.trial_state.shape[-1]!=7:
+            raise ValueError("evaluation has an invalid trial_state shape")
+        if not np.all(np.isfinite(evaluation.trial_state)) or np.any(evaluation.trial_state[...,6]<0.):
+            raise ValueError("evaluation has an invalid trial_state")
+        return np.array(evaluation.trial_state,dtype=np.float64,copy=True)
 
 
 class J2PlasticityAssembler:
@@ -474,6 +473,13 @@ class NeoHookeanMaterialEvaluation:
     equivalent_stress: np.ndarray
 
 
+class NeoHookeanParameter(StrEnum):
+    """Differentiable scalar parameters of the Neo-Hookean material law."""
+
+    MU = "mu"
+    LAME_LAMBDA = "lambda"
+
+
 class NeoHookeanMaterial:
     """Compressible Neo-Hookean material-point law in the reference frame."""
 
@@ -498,6 +504,30 @@ class NeoHookeanMaterial:
             tangent.reshape(batch+(3,3,3,3)),
             energy.reshape(batch),cauchy.reshape(batch+(3,3)),
             equivalent.reshape(batch))
+
+    def stress_parameter_derivative(
+        self,
+        deformation_gradient: np.ndarray,
+        parameter: NeoHookeanParameter,
+    ) -> np.ndarray:
+        """Return ``dP/dparameter`` at fixed deformation gradient.
+
+        For this law, ``dP/dmu = F - F**(-T)`` and
+        ``dP/dlambda = log(det(F)) F**(-T)``.
+        """
+        f=np.asarray(deformation_gradient,dtype=np.float64)
+        if f.ndim<2 or f.shape[-2:]!=(3,3) or not np.all(np.isfinite(f)):
+            raise ValueError("deformation_gradient must be finite with trailing shape (3, 3)")
+        jacobian=np.linalg.det(f)
+        if np.any(jacobian<=0.):
+            raise ValueError("deformation_gradient must have positive determinant")
+        selected=NeoHookeanParameter(parameter)
+        inverse_transpose=np.swapaxes(np.linalg.inv(f),-1,-2)
+        if selected is NeoHookeanParameter.MU:
+            derivative=f-inverse_transpose
+        else:
+            derivative=np.log(jacobian)[...,None,None]*inverse_transpose
+        return np.ascontiguousarray(derivative)
 
 
 @dataclass(frozen=True)
@@ -811,6 +841,35 @@ class NeoHookeanAssembler:
             cauchy_stress=cauchy_stress,equivalent_stress=equivalent_stress,
         )
 
+    def residual_parameter_derivative(
+        self,
+        displacement: np.ndarray,
+        parameter: NeoHookeanParameter,
+    ) -> np.ndarray:
+        """Assemble global internal-force derivative at fixed displacement."""
+        u=np.ascontiguousarray(displacement,dtype=np.float64)
+        if u.shape!=(self.basis.N,) or not np.all(np.isfinite(u)):
+            raise ValueError(f"displacement must be finite with shape ({self.basis.N},)")
+        deformation_gradient=np.broadcast_to(
+            np.eye(3), (self.basis.nelems,self._weights.shape[1],3,3)
+        ).copy()
+        deformation_gradient+=np.einsum(
+            "eai,eqaj->eqij",u[self._dofs],self._gradients,optimize=True
+        )
+        stress_derivative=self.material.stress_parameter_derivative(
+            deformation_gradient,parameter
+        )
+        local_residual_derivative=np.einsum(
+            "eqij,eqaj,eq->eai",
+            stress_derivative,
+            self._gradients,
+            self._weights,
+            optimize=True,
+        )
+        result=np.zeros(self.basis.N,dtype=np.float64)
+        np.add.at(result,self._dofs.reshape(-1),local_residual_derivative.reshape(-1))
+        return result
+
 
 class NeoHookeanTet4Assembler(NeoHookeanAssembler):
     """Compatibility-specific constructor restricted to linear Tet4 bases."""
@@ -824,8 +883,10 @@ class NeoHookeanTet4Assembler(NeoHookeanAssembler):
 
 
 __all__=[
-    "J2MaterialEvaluation","J2PlasticityAssembler","J2PlasticityMaterial",
-    "J2PlasticityTet4Assembler","NeoHookeanAssembler","NeoHookeanMaterial",
-    "NeoHookeanMaterialEvaluation","NeoHookeanTet4Assembler",
+    "J2ElementEvaluation","J2ElementKernel","J2MaterialEvaluation",
+    "J2PlasticityAssembler","J2PlasticityMaterial",
+    "J2PlasticityTet4Assembler","PlaneStrainJ2Assembler","NeoHookeanAssembler","NeoHookeanMaterial",
+    "NeoHookeanMaterialEvaluation","NeoHookeanParameter","NeoHookeanTet4Assembler",
+    "StVenantKirchhoffMaterial","StVenantKirchhoffMaterialEvaluation",
     "NonlinearEvaluation","PlasticEvaluation",
 ]

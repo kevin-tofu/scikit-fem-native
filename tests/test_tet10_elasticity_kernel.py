@@ -1,5 +1,7 @@
 import numpy as np
 import pytest
+from skfem import ElementTetP2
+from skfem.quadrature import get_quadrature
 
 import skfemntv
 from skfemntv.helpers import ddot, div, sym_grad
@@ -57,21 +59,15 @@ def test_tet10_quadrature_preserves_existing_low_order_rules(integration_order):
         skfemntv.IsotropicLinearElasticity(100.0, 0.25),
         integration_order=integration_order,
     )
-    reference_basis = skfemntv.Basis(
-        skfemntv.MeshTet2(points.T, elements.T),
-        skfemntv.ElementVector(skfemntv.ElementTetP2(), dim=3),
-        intorder=integration_order,
+    reference_points, reference_weights = get_quadrature(
+        ElementTetP2(), integration_order
     )
 
     np.testing.assert_allclose(
-        kernel.integration.reference_points,
-        reference_basis.X.T,
-        atol=1.0e-15,
+        kernel.integration.reference_points.T, reference_points, atol=1.0e-15
     )
     np.testing.assert_allclose(
-        kernel.integration.quadrature_weights,
-        reference_basis.W,
-        atol=1.0e-15,
+        kernel.integration.quadrature_weights, reference_weights, atol=1.0e-15
     )
 
 

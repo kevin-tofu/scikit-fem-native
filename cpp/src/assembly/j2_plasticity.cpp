@@ -218,7 +218,6 @@ py::tuple evaluate_j2_plasticity(
     }
     return py::make_tuple(residual,tangent,trial,plastic,stress,equivalent_stress,energy);
 }
-
 py::tuple evaluate_j2_plane_strain(
     py::array_t<std::int64_t, py::array::c_style | py::array::forcecast> dofs,
     py::array_t<double, py::array::c_style | py::array::forcecast> gradients,

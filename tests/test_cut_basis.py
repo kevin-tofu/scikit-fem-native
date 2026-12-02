@@ -57,6 +57,43 @@ def test_cut_basis_preserves_csr_cells_and_global_dofs():
     assert not cut_basis.quadrature_dofs.flags.writeable
 
 
+def test_cut_basis_defers_full_and_quadrature_dof_maps_until_requested():
+    mesh=skfemntv.MeshTri.init_tensor(
+        np.linspace(-1.,1.,20),np.linspace(-1.,1.,18)
+    )
+    basis=skfemntv.Basis(
+        mesh,skfemntv.ElementVector(skfemntv.ElementTriP1(),dim=2)
+    )
+    quadrature=skfemntv.LevelSet(
+        lambda x:x[0]**2+x[1]**2-.5
+    ).cut_quadrature(mesh,intorder=4)
+    cut_basis=skfemntv.CutCellBasis(basis,quadrature)
+
+    assert cut_basis._quadrature_dofs is None
+    assert cut_basis._cell_dofs is None
+    assert cut_basis.active_cell_dofs.shape==(
+        cut_basis.nelems,mesh.t.shape[0],2
+    )
+    np.testing.assert_array_equal(
+        cut_basis.active_cell_dofs,
+        basis.element_dofs[:,cut_basis.tind].T.reshape(
+            cut_basis.nelems,mesh.t.shape[0],2
+        ),
+    )
+
+    point_dofs=cut_basis.quadrature_dofs
+    assert point_dofs.shape==(cut_basis.npoints,basis.element_dofs.shape[0])
+    assert cut_basis._cell_dofs is None
+    for point,cell in enumerate(quadrature.cells):
+        np.testing.assert_array_equal(point_dofs[point],basis.element_dofs[:,cell])
+
+    full_cell_dofs=cut_basis.cell_dofs
+    np.testing.assert_array_equal(
+        full_cell_dofs[cut_basis.tind],cut_basis.active_cell_dofs
+    )
+    assert not full_cell_dofs.flags.writeable
+
+
 def test_cut_basis_supports_restricted_parent_basis_when_cells_are_present():
     mesh=skfemntv.MeshTri.init_tensor(
         np.linspace(-1.,1.,4),np.linspace(0.,1.,2)
@@ -189,9 +226,7 @@ def test_cut_elasticity_assembly_matches_regular_basis(mesh,element):
 
     regular_matrix=skfemntv.asm(elasticity,regular).toarray()
     cut_matrix=skfemntv.asm(elasticity,cut,num_threads=2).toarray()
-    np.testing.assert_allclose(
-        cut_matrix,regular_matrix,rtol=2.e-13,atol=2.e-13
-    )
+    np.testing.assert_allclose(cut_matrix,regular_matrix,rtol=2.e-13,atol=2.e-13)
     np.testing.assert_allclose(cut_matrix,cut_matrix.T,atol=2.e-14)
 
 

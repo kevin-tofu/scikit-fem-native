@@ -172,6 +172,7 @@ def test_cut_bilinear_preflight_uses_active_cells_and_flat_points():
     assert estimate.row_local_dofs == local
     assert estimate.scatter_bytes == cells * local**2 * 8
     assert estimate.dof_map_bytes == (cells * local + cells + 1) * 8
+    assert cut._quadrature_dofs is None
 
 
 def test_cut_bilinear_and_cross_budget_guards_run_before_native_allocation():

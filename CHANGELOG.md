@@ -9,6 +9,11 @@
 - Add kktkit-free Cahn--Hilliard and solidification tutorials with a shared
   SciPy Newton solver and animation helpers; publish the phase-field gallery
   and MP4 examples in the documentation.
+- Add explicit Maxwell weak forms and reusable element-local material kernels,
+  while retaining standalone finite-strain, Hill48, mortar-contact, and fatigue
+  APIs.
+- Expand native CutFEM quadrature, interior-facet/DG assembly, shifted-Heaviside
+  and crack-tip XFEM enrichment, with matching regression examples and tests.
 
 ## 0.4.7 - 2026-11-28
 

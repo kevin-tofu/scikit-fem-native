@@ -38,17 +38,6 @@ class CutCellBasis:
                 "straight-sided TriP2, TetP1, and straight-sided TetP2"
             )
         components=basis.elem._dim
-        positions={int(cell):local for local,cell in enumerate(basis.tind)}
-        try:
-            local_cells=np.asarray(
-                [positions[int(cell)] for cell in quadrature.cells],
-                dtype=np.int64,
-            )
-        except KeyError as error:
-            raise ValueError(
-                f"cut quadrature cell {int(error.args[0])} is absent from Basis"
-            ) from error
-
         self.mesh=basis.mesh
         self.elem=basis.elem
         self.N=basis.N
@@ -77,24 +66,22 @@ class CutCellBasis:
             self.gradients[selection]=(
                 reference_gradients[selection]@np.linalg.inv(jacobian)
             )
-        self.quadrature_dofs=(
-            basis.element_dofs[:,local_cells].T.copy()
-            if len(local_cells) else
-            np.empty((0,basis.element_dofs.shape[0]),dtype=np.int64)
+        self._quadrature_dofs=None
+        self._cell_dofs=None
+        active_local_cells=_local_cell_indices(basis.tind,self.tind)
+        self.active_cell_dofs=np.empty(
+            (len(self.tind),node_count,components),dtype=np.int64
         )
-        self.cell_dofs=np.zeros((
-            basis.mesh.nelements,node_count,components
-        ),dtype=np.int64)
-        self.cell_dofs[np.asarray(basis.tind,dtype=np.int64)]=(
-            basis.element_dofs.T.reshape(
-                len(basis.tind),node_count,components
-            )
-        )
+        for node in range(node_count):
+            for component in range(components):
+                local_dof=node*components+component
+                self.active_cell_dofs[:,node,component]=(
+                    basis.element_dofs[local_dof,active_local_cells]
+                )
         counts=np.diff(self.cell_offsets)[self.tind]
         self.active_cell_offsets=np.concatenate((
             np.array([0],dtype=np.int64),np.cumsum(counts,dtype=np.int64)
         ))
-        self.active_cell_dofs=np.ascontiguousarray(self.cell_dofs[self.tind])
         # Native form assemblers can consume each flattened point as an entity
         # with one quadrature point.  This is a zero-padding adapter: storage
         # remains proportional to actual cut points and assembly stays in C++.
@@ -103,16 +90,56 @@ class CutCellBasis:
         self.tabulated_gradients=self.gradients[:,None,:,:]
         self.global_coordinates=self.points[:,None,:]
         self.normals=self.normal_vectors[:,None,:]
-        self.element_dofs=self.quadrature_dofs.T
         self.basis=()
         for array in (
-            self.shape,self.gradients,self.quadrature_dofs,self.tind,
+            self.shape,self.gradients,self.tind,
             self.dx,self.tabulated_shape,self.tabulated_gradients,
-            self.global_coordinates,self.element_dofs,
-            self.cell_dofs,self.normals,
+            self.global_coordinates,self.normals,
             self.active_cell_offsets,self.active_cell_dofs,
         ):
             array.flags.writeable=False
+
+    @property
+    def quadrature_dofs(self):
+        """Global DOFs per quadrature point, materialized on first use."""
+        if self._quadrature_dofs is None:
+            local_cells=_local_cell_indices(
+                self.parent_basis.tind,self.quadrature.cells
+            )
+            element_dofs=self.parent_basis.element_dofs
+            self._quadrature_dofs=(
+                element_dofs[:,local_cells].T.copy()
+                if len(local_cells) else
+                np.empty((0,element_dofs.shape[0]),dtype=np.int64)
+            )
+            self._quadrature_dofs.flags.writeable=False
+        return self._quadrature_dofs
+
+    @property
+    def element_dofs(self):
+        """Compatibility view with one element column per cut point."""
+        if not hasattr(self,"_element_dofs"):
+            self._element_dofs=self.quadrature_dofs.T
+            self._element_dofs.flags.writeable=False
+        return self._element_dofs
+
+    @property
+    def cell_dofs(self):
+        """Full-mesh cell DOFs, allocated only for callers that request them."""
+        if self._cell_dofs is None:
+            node_count=int(self.mesh.t.shape[0])
+            components=self.elem._dim
+            cell_dofs=np.zeros(
+                (self.mesh.nelements,node_count,components),dtype=np.int64
+            )
+            cell_dofs[self.parent_basis.tind]=(
+                self.parent_basis.element_dofs.T.reshape(
+                    len(self.parent_basis.tind),node_count,components
+                )
+            )
+            self._cell_dofs=cell_dofs
+            self._cell_dofs.flags.writeable=False
+        return self._cell_dofs
 
     @property
     def npoints(self):
@@ -148,6 +175,35 @@ class CutCellBasis:
                 f"cut integrand must have shape ({self.npoints},)"
             )
         return float(self.weights@values)
+
+
+def _local_cell_indices(parent_cells,global_cells):
+    """Map global cells to parent-basis columns without per-cell Python objects."""
+    parent_cells=np.asarray(parent_cells,dtype=np.int64)
+    global_cells=np.asarray(global_cells,dtype=np.int64)
+    if len(parent_cells)==0:
+        if len(global_cells):
+            raise ValueError(
+                f"cell {int(global_cells[0])} is absent from Basis"
+            )
+        return np.empty(0,dtype=np.int64)
+    if len(global_cells)==0:
+        return np.empty(0,dtype=np.int64)
+    if np.all(parent_cells[1:]>=parent_cells[:-1]):
+        local=np.searchsorted(parent_cells,global_cells)
+        valid=local<len(parent_cells)
+        valid[valid]&=parent_cells[local[valid]]==global_cells[valid]
+    else:
+        order=np.argsort(parent_cells)
+        sorted_cells=parent_cells[order]
+        sorted_local=np.searchsorted(sorted_cells,global_cells)
+        valid=sorted_local<len(sorted_cells)
+        valid[valid]&=sorted_cells[sorted_local[valid]]==global_cells[valid]
+        local=order[np.minimum(sorted_local,len(order)-1)]
+    if not np.all(valid):
+        missing=int(global_cells[np.flatnonzero(~valid)[0]])
+        raise ValueError(f"cut quadrature cell {missing} is absent from Basis")
+    return np.asarray(local,dtype=np.int64)
 
 
 class ImplicitFacetBasis(CutCellBasis):

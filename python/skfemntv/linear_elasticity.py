@@ -74,11 +74,7 @@ class IsotropicLinearElasticity:
 
 
 def isotropic_linear_elasticity_form(material: IsotropicLinearElasticity):
-    """Return the weak form for 3D isotropic small-strain elasticity.
-
-    The constitutive expression lives with the material model. The caller owns
-    global assembly and coupling to constraints or other physical fields.
-    """
+    """Return the 3D isotropic small-strain elasticity weak form."""
     if not isinstance(material, IsotropicLinearElasticity):
         raise TypeError("material must be an IsotropicLinearElasticity")
 
