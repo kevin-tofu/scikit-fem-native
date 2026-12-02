@@ -7,7 +7,9 @@ from enum import Enum
 
 try:
     from enum import StrEnum
-except ImportError:  # Python 3.10
+except ImportError:
+    # Keep this fallback while pyproject.toml supports Python 3.10: StrEnum
+    # was added in 3.11. Removing it also requires dropping cp310 builds.
     class StrEnum(str, Enum):
         def __str__(self) -> str:
             return str.__str__(self)
