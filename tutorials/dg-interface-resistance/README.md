@@ -39,9 +39,9 @@ For resolutions 4, 8, and 16, relative temperature (L^2) errors are below
 \(1.5\times10^{-13}\); both recovered fluxes equal 2 and the temperature jump
 equals 0.3 to numerical precision.
 
-![Temperature field and finite-resistance interface](results/dg-interface-resistance.png)
+![Temperature field and finite-resistance interface](../../tutorial-output/dg-interface-resistance/dg-interface-resistance.png)
 
-Raw values are in [`results/dg-interface-resistance.csv`](results/dg-interface-resistance.csv).
+Raw values are in [`tutorial-output/dg-interface-resistance/dg-interface-resistance.csv`](../../tutorial-output/dg-interface-resistance/dg-interface-resistance.csv).
 The VTU output stores a cell-local temperature visualization with duplicated
 vertices, preserving jumps between adjacent DG cells.
 
@@ -54,5 +54,5 @@ MPLCONFIGDIR=/tmp/matplotlib PYENV_VERSION=scikit-rom \
 PYTHONPATH=packages/skfem-native/python \
 python packages/skfem-native/examples/dg_interface_resistance.py \
   --resolutions 4 8 16 32 \
-  --output-dir packages/skfem-native/tutorials/dg-interface-resistance/results
+  --output-dir packages/skfem-native/tutorial-output/dg-interface-resistance
 ```

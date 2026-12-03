@@ -20,18 +20,18 @@ From the repository root, run:
 ```bash
 PYTHONPATH=packages/skfem-native/python python \
   packages/skfem-native/examples/levelset_geometry_convergence.py \
-  --output-dir packages/skfem-native/tutorials/levelset/results
+  --output-dir packages/skfem-native/tutorial-output/levelset
 ```
 
 The command prints the area and interface-length errors and writes:
 
-- `results/levelset-region.png`: the implicit subdomain and zero contour.
-- `results/geometry-convergence.png`: geometry errors versus mesh size.
-- `results/geometry-convergence.csv`: raw values for both plots.
+- `tutorial-output/levelset/levelset-region.png`: the implicit subdomain and zero contour.
+- `tutorial-output/levelset/geometry-convergence.png`: geometry errors versus mesh size.
+- `tutorial-output/levelset/geometry-convergence.csv`: raw values for both plots.
 
-![The negative level-set region and implicit interface](results/levelset-region.png)
+![The negative level-set region and implicit interface](../../tutorial-output/levelset/levelset-region.png)
 
-![Cut-volume and interface-length convergence](results/geometry-convergence.png)
+![Cut-volume and interface-length convergence](../../tutorial-output/levelset/geometry-convergence.png)
 
 This verifies level-set classification, cut-volume quadrature, and interface
 quadrature on the selected Tri3 meshes. It is a geometry verification case;

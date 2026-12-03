@@ -8,3 +8,7 @@ dist/
 wheelhouse/
 *.egg-info/
 .venv/
+
+# Generated tutorial outputs are reproducible and kept out of source history.
+/tutorial-output/dg-interface-resistance/results/
+/tutorial-output/levelset/results/
